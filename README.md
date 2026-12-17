@@ -144,6 +144,39 @@ Image creation is tested end-to-end on the two GPT models. The live
 model list reports capabilities from DuckAI itself, so it stays current
 when models change.
 
+### Paid (limited) models — not usable through this wrapper
+
+DuckAI also lists stronger models behind a DuckDuckGo subscription.
+`duck.models()` returns them with `available: false`:
+
+| Model id | Plan needed | Image input | Image creation |
+|---|---|---|---|
+| `gpt-6.1-terra` | Plus / Pro | ✅ | ✅ |
+| `claude-sonnet-5-5` | Plus / Pro | ✅ | ✅ |
+| `gpt-6.2-sol` | Pro | ✅ | ✅ |
+| `claude-opus-5-5` | Pro | ✅ | ✅ |
+
+These do **not** run through this wrapper: it is anonymous (no account,
+no login), and DuckDuckGo only unlocks them for a signed-in subscriber.
+Selecting one returns an error. There is no free way around that — use
+the six free models above, or subscribe and use duck.ai directly.
+
+### Is anything unlimited?
+
+No. Free use has a **daily limit** (DuckDuckGo does not publish the
+number; it resets at midnight UTC). Every message spends part of it,
+and models spend it at different rates:
+
+- **Extra low cost** (limit lasts longest): `gpt-6-luna`,
+  `mistral-small-2603`, `tinfoil/gpt-oss-120b`, `tinfoil/gemma4-31b`
+- **Low:** `gpt-5.4-mini` · **Medium:** `claude-haiku-5-5`
+  (these two are labelled "uses limits faster" by DuckAI)
+
+Image creation has its own daily limit too. To stretch the limit:
+prefer an extra-low model for everyday questions, keep chats short and
+start a new chat for a new topic, and avoid VPN/datacenter IPs, which
+can trigger the limit immediately.
+
 ## API reference
 
 ```js
