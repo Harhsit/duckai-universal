@@ -1,0 +1,162 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>DuckAI</title>
+<style>
+  * { box-sizing: border-box; }
+  body { margin: 0; font-family: system-ui, Roboto, sans-serif; background: #0f1117; color: #e8eaf2;
+         display: flex; flex-direction: column; height: 100dvh; }
+  header { padding: 12px 14px; border-bottom: 1px solid #232636; display: flex; gap: 10px; align-items: center; }
+  header h1 { font-size: 16px; margin: 0; flex: 1; }
+  select { background: #1a1d2b; color: #e8eaf2; border: 1px solid #2c3049; border-radius: 10px; padding: 7px; max-width: 55%; }
+  #chat { flex: 1; overflow-y: auto; padding: 14px; display: flex; flex-direction: column; gap: 10px; }
+  .msg { padding: 10px 13px; border-radius: 16px; max-width: 88%; white-space: pre-wrap; line-height: 1.5; word-break: break-word; }
+  .user { align-self: flex-end; background: #2b5cff; color: #fff; border-bottom-right-radius: 4px; }
+  .ai { align-self: flex-start; background: #1a1d2b; border: 1px solid #262a40; border-bottom-left-radius: 4px; }
+  .msg img { max-width: 100%; border-radius: 10px; margin-top: 8px; display: block; }
+  .error { background: #3a1d24; border: 1px solid #6e2b3a; color: #ffb9c4; padding: 10px 13px;
+           border-radius: 12px; font-size: 13px; white-space: pre-wrap; }
+  form { border-top: 1px solid #232636; padding: 10px; }
+  .row { display: flex; gap: 8px; align-items: flex-end; }
+  textarea { flex: 1; resize: none; background: #1a1d2b; color: #e8eaf2; border: 1px solid #2c3049;
+             border-radius: 14px; padding: 10px 12px; font: inherit; max-height: 120px; }
+  button { background: #2b5cff; color: #fff; border: 0; border-radius: 14px; padding: 10px 16px; font-weight: 600; }
+  button:disabled { opacity: .5; }
+  .ghost { background: #1a1d2b; border: 1px solid #2c3049; color: #c9cede; }
+  .opts { display: flex; gap: 14px; font-size: 13px; color: #9aa1b8; margin-top: 8px; align-items: center; }
+  #attachName { color: #7ee2a8; }
+</style>
+</head>
+<body>
+<header>
+  <h1>🦆 DuckAI</h1>
+  <select id="model" aria-label="Model"></select>
+</header>
+<div id="chat"><div class="msg ai">Ask me anything — no API key, no server, running inside this app.</div></div>
+<form id="form">
+  <div class="row">
+    <button class="ghost" id="attachBtn" type="button">📎</button>
+    <input type="file" id="file" accept="image/png,image/jpeg,image/webp,image/gif" hidden>
+    <textarea id="input" rows="1" placeholder="Message DuckAI…"></textarea>
+    <button id="send" type="submit">Send</button>
+  </div>
+  <div class="opts">
+    <label><input type="checkbox" id="genImage"> Generate image</label>
+    <span id="attachName"></span>
+  </div>
+</form>
+<script>
+var chatEl = document.getElementById('chat');
+var modelEl = document.getElementById('model');
+var inputEl = document.getElementById('input');
+var sendBtn = document.getElementById('send');
+var history = [];
+var attachedImage = null;
+var nextId = 1;
+var pending = {}; // id -> {bubble, text}
+
+var FALLBACK = ['gpt-5.4-mini','gpt-6-luna','claude-haiku-5-5','tinfoil/gemma4-31b','tinfoil/gpt-oss-120b','mistral-small-2603'];
+modelEl.innerHTML = FALLBACK.map(function (id) {
+  return '<option value="' + id + '">' + id + '</option>';
+}).join('');
+
+function sendToEngine(obj) {
+  obj.id = nextId++;
+  if (window.AndroidBridge && AndroidBridge.send) AndroidBridge.send(JSON.stringify(obj));
+  return obj.id;
+}
+
+// Ask the engine for the live model list (falls back to the static list above).
+sendToEngine({ type: 'models' });
+
+// Called from MainActivity with engine events.
+window.__duckEvent = function (json) {
+  var ev;
+  try { ev = JSON.parse(json); } catch (e) { return; }
+  if (ev.type === 'models' && ev.models) {
+    var usable = ev.models.filter(function (m) { return m.available !== false; });
+    if (usable.length) {
+      var current = modelEl.value;
+      modelEl.innerHTML = usable.map(function (m) {
+        return '<option value="' + m.id + '">' + m.name + '</option>';
+      }).join('');
+      modelEl.value = usable.some(function (m) { return m.id === current; }) ? current : 'gpt-5.4-mini';
+    }
+    return;
+  }
+  var p = pending[ev.id];
+  if (!p) return;
+  if (ev.type === 'chunk') {
+    p.text += ev.text;
+    p.bubble.textContent = p.text;
+    chatEl.scrollTop = chatEl.scrollHeight;
+  } else if (ev.type === 'done') {
+    p.bubble.textContent = ev.reply || p.text;
+    (ev.images || []).forEach(function (img) {
+      var el = document.createElement('img');
+      el.src = img.data_url || img.url;
+      el.alt = img.alt || 'Generated image';
+      p.bubble.appendChild(el);
+    });
+    history.push({ role: 'assistant', content: ev.reply || p.text });
+    delete pending[ev.id];
+    sendBtn.disabled = false;
+  } else if (ev.type === 'error') {
+    p.bubble.remove();
+    history.pop();
+    var div = document.createElement('div');
+    div.className = 'error';
+    div.textContent = 'Error: ' + ev.error;
+    chatEl.appendChild(div);
+    delete pending[ev.id];
+    sendBtn.disabled = false;
+  }
+  chatEl.scrollTop = chatEl.scrollHeight;
+};
+
+function addMsg(role, text) {
+  var div = document.createElement('div');
+  div.className = 'msg ' + role;
+  div.textContent = text;
+  chatEl.appendChild(div);
+  chatEl.scrollTop = chatEl.scrollHeight;
+  return div;
+}
+
+document.getElementById('attachBtn').onclick = function () { document.getElementById('file').click(); };
+document.getElementById('file').onchange = function (e) {
+  var file = e.target.files[0];
+  if (!file) return;
+  var reader = new FileReader();
+  reader.onload = function () {
+    attachedImage = reader.result;
+    document.getElementById('attachName').textContent = '📷 ' + file.name;
+  };
+  reader.readAsDataURL(file);
+};
+
+document.getElementById('form').onsubmit = function (e) {
+  e.preventDefault();
+  var message = inputEl.value.trim();
+  if (!message) return;
+  addMsg('user', message);
+  history.push({ role: 'user', content: message });
+  var bubble = addMsg('ai', 'Thinking…');
+  var id = sendToEngine({
+    type: 'chat',
+    messages: history.slice(),
+    model: modelEl.value,
+    image: attachedImage,
+    generateImage: document.getElementById('genImage').checked
+  });
+  pending[id] = { bubble: bubble, text: '' };
+  inputEl.value = '';
+  attachedImage = null;
+  document.getElementById('attachName').textContent = '';
+  sendBtn.disabled = true;
+};
+</script>
+</body>
+</html>

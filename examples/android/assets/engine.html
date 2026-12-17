@@ -1,0 +1,70 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>DuckAI engine</title>
+<!--
+  Hidden engine page. MainActivity loads this with
+  loadDataWithBaseURL("https://duckduckgo.com/", ...) after inlining
+  duckai.js where the placeholder below is. Because the page origin is
+  duckduckgo.com, fetch() calls to duckduckgo.com are same-origin and
+  are NOT blocked by CORS — this is the whole trick that makes the
+  wrapper work inside an APK with no server and no API key.
+
+  The iframe#jsa below mirrors what DuckDuckGo's own page contains;
+  their challenge script checks for it.
+-->
+</head>
+<body>
+<iframe id="jsa" sandbox="allow-scripts allow-same-origin" style="display:none"></iframe>
+<!--DUCKAI_JS-->
+<script>
+(function () {
+  var duck = DuckAI.create();
+
+  function post(obj) {
+    if (window.AndroidBridge && AndroidBridge.post) {
+      AndroidBridge.post(JSON.stringify(obj));
+    }
+  }
+
+  // Called from MainActivity: window.__duckHandle('<json>')
+  // Request:  {id, type:'chat', message|messages, model, image, generateImage}
+  //           {id, type:'models'}
+  // Events:   {id, type:'chunk', text} | {id, type:'done', reply, images, model}
+  //           {id, type:'models', models, source} | {id, type:'error', error, code, status}
+  window.__duckHandle = function (json) {
+    var req;
+    try { req = JSON.parse(json); } catch (e) { return; }
+    if (req.type === 'models') {
+      duck.models().then(function (models) {
+        post({ id: req.id, type: 'models', models: models, source: models.source || 'live' });
+      }).catch(function (err) {
+        post({ id: req.id, type: 'error', error: String(err && err.message || err) });
+      });
+      return;
+    }
+    if (req.type === 'chat') {
+      duck.chat(req.messages != null ? req.messages : req.message, {
+        model: req.model || undefined,
+        image: req.image || undefined,
+        generateImage: !!req.generateImage,
+        onChunk: function (text) { post({ id: req.id, type: 'chunk', text: text }); }
+      }).then(function (result) {
+        post({ id: req.id, type: 'done', reply: result.reply, images: result.images, model: result.model });
+      }).catch(function (err) {
+        post({
+          id: req.id, type: 'error',
+          error: String(err && err.message || err),
+          code: (err && err.code) || null,
+          status: (err && err.status) || null
+        });
+      });
+    }
+  };
+
+  post({ type: 'ready' });
+})();
+</script>
+</body>
+</html>
