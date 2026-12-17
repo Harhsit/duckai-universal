@@ -171,6 +171,71 @@ Errors are thrown as `DuckAIError` with `.status` and `.code` when
 known (`ERR_BN_LIMIT`, `ERR_CHALLENGE`, `ERR_RATE_LIMIT`,
 `ERR_CORS_OR_NETWORK`, …) and a human-readable explanation.
 
+## Extracting the text and images
+
+Every path returns the same shape — text in `reply`, pictures in
+`images` — so extracting them is identical everywhere:
+
+```js
+const result = await duck.chat('Draw a red cat', { generateImage: true });
+
+const text = result.reply;          // string: the model's text answer
+const pics = result.images;         // array, empty if no image came back
+const modelUsed = result.model;     // e.g. 'gpt-5.4-mini'
+```
+
+Each generated image in `images` looks like:
+
+```js
+{
+  type: 'generated',
+  format: 'jpeg',                   // or 'png', ...
+  width: 1024, height: 1024,
+  alt: 'Drawing a red cat...',      // title, may be null
+  b64_image: '<base64 bytes>',      // raw base64, no prefix
+  data_url: 'data:image/jpeg;base64,...'  // ready to use as-is
+}
+```
+
+(Images that arrive as links instead have `type: 'url'` and a `url`
+field.) Use them like this:
+
+```js
+// Browser / WebView / website: show it
+imgElement.src = pics[0].data_url || pics[0].url;
+
+// Node: save it to a file
+const fs = require('fs');
+fs.writeFileSync('cat.jpg', Buffer.from(pics[0].b64_image, 'base64'));
+
+// Streaming text, piece by piece, instead of waiting for the end
+await duck.chat('Write a poem', {
+  onChunk: (piece, fullTextSoFar) => process.stdout.write(piece)
+});
+```
+
+**Through `server.js`** the same fields come back as JSON —
+`{reply, images, model_used}`:
+
+```js
+const res = await fetch('http://localhost:3000/chat', {
+  method: 'POST',
+  headers: { 'Content-Type': 'application/json' },
+  body: JSON.stringify({ message: 'Draw a red cat', generateImage: true })
+});
+const data = await res.json();
+console.log(data.reply);                    // text
+document.querySelector('img').src =
+  data.images[0].data_url || data.images[0].url;   // image
+```
+
+**In the Android kit** the UI page receives events: streaming text as
+`{type:'chunk', text}`, then one final
+`{type:'done', reply, images, model}` — extract `ev.reply` and
+`ev.images[i].data_url` exactly as above (the bundled `ui.html`
+already does this). The CLI prints the text and auto-saves generated
+images as `duckai-image-<timestamp>.jpg`.
+
 ## How it works
 
 DuckDuckGo's free AI chat needs no account or key, but every request
